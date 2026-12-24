@@ -28,7 +28,7 @@ If you love this project, you can support development and buy full access to Blu
 Highlights of this fork compared with the original Concept-Bytes project:
 
 ### 🕹️ Gameplay
-- **Lichess**: Play online over WiFi using the Lichess API, no app
+- **Lichess**: Play online over WiFi using the Lichess API, no app. Needs a token with the `board:play` scope; Lichess's Board API only allows Rapid, Classical and Correspondence games (Blitz only vs AI or by direct challenge)
 - **Game history**: Save and review local games, with power loss recovery
 - **Legal moves**: Detects check, checkmate, draws, castling and en passant
 - **Promotion**: Pick the promotion piece from the physical board or Web UI

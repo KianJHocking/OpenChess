@@ -89,7 +89,7 @@ bool LichessAPI::verifyToken(String& username) {
   return true;
 }
 
-bool LichessAPI::pollForGameEvent(LichessEvent& event) {
+bool LichessAPI::pollForGameEvent(LichessEvent& event, const String& ignoreGameId) {
   // Use the /api/account/playing endpoint to get current games
   String response;
   int status = makeHttpRequest("GET", "/api/account/playing", response);
@@ -105,25 +105,27 @@ bool LichessAPI::pollForGameEvent(LichessEvent& event) {
     return false;
   }
 
-  JsonArray games = doc["nowPlaying"].as<JsonArray>();
-  if (games.size() > 0) {
-    // Get the first active game
-    JsonObject game = games[0];
+  // Pick the first active game that was not explicitly ignored
+  for (JsonObject game : doc["nowPlaying"].as<JsonArray>()) {
+    String gameId = game["gameId"].as<String>();
+    if (gameId.length() == 0 || gameId == ignoreGameId) continue;
+
     event.type = LichessEventType::GAME_START;
-    event.gameId = game["gameId"].as<String>();
+    event.gameId = gameId;
     event.fen = game["fen"].as<String>();
+    event.speed = game["speed"].as<String>();
 
     String color = game["color"].as<String>();
     event.myColor = (color == "white") ? 'w' : 'b';
 
-    webLog.println("Lichess: Found active game: " + event.gameId);
+    webLog.println("Lichess: Found active game: " + event.gameId + " (" + event.speed + ")");
     return true;
   }
 
   return false;
 }
 
-bool LichessAPI::pollGameStream(const String& gameId, LichessGameState& state) {
+bool LichessAPI::pollGameStream(const String& gameId, LichessGameState& state, String* rejectReason) {
   WiFiClientSecure client;
   client.setInsecure();
 
@@ -144,6 +146,7 @@ bool LichessAPI::pollGameStream(const String& gameId, LichessGameState& state) {
   String jsonLine = "";
   bool foundData = false;
   bool isChunked = false;
+  int httpStatus = 0;
 
   while (client.connected() || client.available()) {
     if (millis() > timeout) {
@@ -153,8 +156,12 @@ bool LichessAPI::pollGameStream(const String& gameId, LichessGameState& state) {
     if (client.available()) {
       String line = client.readStringUntil('\n');
 
-      // Check for chunked transfer encoding in headers
       if (!headersDone) {
+        // Status line, e.g. "HTTP/1.1 400 Bad Request"
+        if (httpStatus == 0 && line.startsWith("HTTP/")) {
+          httpStatus = line.substring(9, 12).toInt();
+        }
+        // Check for chunked transfer encoding in headers
         String lowerLine = line;
         lowerLine.toLowerCase();
         if (lowerLine.indexOf("transfer-encoding: chunked") >= 0) {
@@ -206,6 +213,15 @@ bool LichessAPI::pollGameStream(const String& gameId, LichessGameState& state) {
   }
 
   client.stop();
+
+  // Lichess answers refusals (wrong time control, bad token, unknown game) with a 4xx
+  // and a one-line JSON body such as {"error":"This game cannot be played with the Board API."}
+  if (httpStatus != 0 && httpStatus != 200) {
+    webLog.printf("Lichess: Game stream HTTP %d: %s\n", httpStatus, jsonLine.c_str());
+    if (rejectReason && httpStatus >= 400 && httpStatus < 500)
+      *rejectReason = jsonLine.length() > 0 ? jsonLine : "HTTP " + String(httpStatus);
+    return false;
+  }
 
   if (!foundData || jsonLine.length() == 0) {
     webLog.println("Lichess: No JSON data received from game stream");

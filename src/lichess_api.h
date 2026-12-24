@@ -35,6 +35,7 @@ struct LichessEvent {
   LichessEventType type;
   String gameId;
   String fen;
+  String speed; // "bullet", "blitz", "rapid", "classical", "correspondence"
   char myColor; // 'w' or 'b'
 };
 
@@ -49,12 +50,15 @@ class LichessAPI {
   static bool verifyToken(String& username);
 
   // Stream events to find new games
-  // Returns true if a new game event was found
-  static bool pollForGameEvent(LichessEvent& event);
+  // Returns true if a new game event was found. Games matching ignoreGameId are skipped
+  // (e.g. a game Lichess already refused to serve through the Board API).
+  static bool pollForGameEvent(LichessEvent& event, const String& ignoreGameId = "");
 
   // Stream game state (for ongoing game updates)
-  // Returns true if there's new state data
-  static bool pollGameStream(const String& gameId, LichessGameState& state);
+  // Returns true if there's new state data. If Lichess refuses the stream with a 4xx
+  // (e.g. "This game cannot be played with the Board API") the error body is stored in
+  // rejectReason so callers can tell a permanent refusal from a transient failure.
+  static bool pollGameStream(const String& gameId, LichessGameState& state, String* rejectReason = nullptr);
 
   // Make a move in the current game
   // move: UCI format (e.g., "e2e4", "e7e8q" for promotion)

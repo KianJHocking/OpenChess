@@ -56,9 +56,28 @@ void ChessLichess::waitForLichessGame() {
   webLog.println("Searching for active Lichess games...");
   std::atomic<bool>* stopAnimation = boardDriver->startWaitingAnimation();
   LichessEvent event;
-  event.type = LichessEventType::UNKNOWN;
+  LichessGameState state;
+  String rejectedGameId;
+  bool gotFullState = false;
   while (!gameOver) {
-    if (!LichessAPI::pollForGameEvent(event) || event.type != LichessEventType::GAME_START) {
+    event.type = LichessEventType::UNKNOWN;
+    if (!LichessAPI::pollForGameEvent(event, rejectedGameId) || event.type != LichessEventType::GAME_START) {
+      delay(2000);
+      continue;
+    }
+
+    // Get full game state. Lichess refuses games the Board API cannot play (e.g. bullet,
+    // or blitz from the lobby) with a 4xx here - better to find out before the board is set up.
+    state.myColor = event.myColor;
+    state.gameId = event.gameId;
+    state.fen = event.fen; // Use FEN from initial event as fallback
+    String rejectReason;
+    gotFullState = LichessAPI::pollGameStream(event.gameId, state, &rejectReason);
+    if (!gotFullState && rejectReason.length() > 0) {
+      webLog.printf("Lichess refused game %s (%s): %s\n", event.gameId.c_str(), event.speed.c_str(), rejectReason.c_str());
+      webLog.println("Board API games must be Rapid, Classical or Correspondence (Blitz only vs AI or by direct challenge).");
+      webLog.println("Waiting for a compatible game...");
+      rejectedGameId = event.gameId;
       delay(2000);
       continue;
     }
@@ -72,13 +91,7 @@ void ChessLichess::waitForLichessGame() {
   webLog.println("Game ID: " + currentGameId);
   webLog.printf("Playing as: %s\n", myColor == 'w' ? "White" : "Black");
 
-  // Get full game state
-  LichessGameState state;
-  state.myColor = myColor;
-  state.gameId = currentGameId;
-  state.fen = event.fen; // Use FEN from initial event as fallback
-
-  if (LichessAPI::pollGameStream(currentGameId, state)) {
+  if (gotFullState) {
     webLog.println("Got full game state from stream");
   } else {
     // Fallback: Use data from the initial event
