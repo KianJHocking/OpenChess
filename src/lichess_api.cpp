@@ -264,6 +264,14 @@ static void checkGameEndStatus(JsonObject obj, LichessGameState& state) {
   }
 }
 
+// Copy wtime/btime (ms) from a gameFull.state or gameState object, if present.
+static void parseClockTimes(JsonObject obj, LichessGameState& state) {
+  if (obj["wtime"].is<long long>() && obj["btime"].is<long long>()) {
+    state.whiteTimeMs = obj["wtime"].as<long long>();
+    state.blackTimeMs = obj["btime"].as<long long>();
+  }
+}
+
 // ---------------------------------------------------------------
 
 bool LichessAPI::parseGameFullEvent(const String& json, LichessGameState& state) {
@@ -308,6 +316,7 @@ bool LichessAPI::parseGameFullEvent(const String& json, LichessGameState& state)
 
     int moveCount = 0;
     parseMovesList(moves, moveCount, state.lastMove);
+    state.plyCount = moveCount;
     state.isMyTurn = ((moveCount % 2 == 0) && state.myColor == 'w') || ((moveCount % 2 == 1) && state.myColor == 'b');
 
     // Get FEN if available
@@ -315,7 +324,13 @@ bool LichessAPI::parseGameFullEvent(const String& json, LichessGameState& state)
       state.fen = stateObj["fen"].as<String>();
     }
 
+    parseClockTimes(stateObj, state);
     checkGameEndStatus(stateObj, state);
+  }
+
+  // Clock configuration is absent for unlimited and correspondence games
+  if (doc["clock"]["initial"].is<long long>()) {
+    state.clockInitialMs = doc["clock"]["initial"].as<long long>();
   }
 
   // Get initial FEN if provided
@@ -344,8 +359,10 @@ bool LichessAPI::parseGameStateEvent(const String& json, LichessGameState& state
 
   int moveCount = 0;
   parseMovesList(moves, moveCount, state.lastMove);
+  state.plyCount = moveCount;
   state.isMyTurn = ((moveCount % 2 == 0) && state.myColor == 'w') || ((moveCount % 2 == 1) && state.myColor == 'b');
 
+  parseClockTimes(doc.as<JsonObject>(), state);
   checkGameEndStatus(doc.as<JsonObject>(), state);
 
   return true;

@@ -667,6 +667,10 @@ void BoardDriver::acquireLEDs() {
   xSemaphoreTake(ledMutex, portMAX_DELAY);
 }
 
+bool BoardDriver::tryAcquireLEDs() {
+  return xSemaphoreTake(ledMutex, 0) == pdTRUE;
+}
+
 void BoardDriver::releaseLEDs() {
   xSemaphoreGive(ledMutex);
 }

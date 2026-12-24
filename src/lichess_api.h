@@ -18,6 +18,14 @@ struct LichessGameState {
   bool gameEnded;
   String winner; // "white", "black", "draw", or empty if ongoing
   String status; // "started", "mate", "resign", "stalemate", etc.
+  int plyCount = 0; // Number of half-moves played so far
+
+  // Clock as reported by Lichess, all in milliseconds.
+  // clockInitialMs is 0 for games without a clock (unlimited / correspondence);
+  // whiteTimeMs / blackTimeMs are -1 when the event carried no clock times.
+  long long clockInitialMs = 0;
+  long long whiteTimeMs = -1;
+  long long blackTimeMs = -1;
 };
 
 // Lichess game event types

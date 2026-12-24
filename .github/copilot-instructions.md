@@ -59,7 +59,7 @@ On `v*` tags: injects tag into `version.h` via `sed`, builds firmware + LittleFS
 - **Deferred operations**: WiFi reconnection deferred to main loop via `checkPendingWiFi()` to avoid blocking `async_tcp` task (ESP32 watchdog). Hardware config reboot and OTA apply use ad-hoc `xTaskCreate` for deferred execution after HTTP response.
 
 ### Color Semantics (`LedColors` namespace in `led_colors.h`)
-Fixed meanings: `Cyan`=piece origin, `White`=valid move, `Red`=capture/error, `Purple`=en passant, `Green`=confirmation, `Yellow`=check/promotion, `Blue`=bot thinking, `Off`=clear. Use these consistently.
+Fixed meanings: `Cyan`=piece origin, `White`=valid move, `Red`=capture/error, `Purple`=en passant, `Green`=confirmation, `Yellow`=check/promotion (and the Lichess clock on the back ranks while the board is idle), `Blue`=bot thinking, `Off`=clear. Use these consistently.
 
 ### Game Save/Resume (`MoveHistory`)
 - **Binary format**: 16-byte packed `GameHeader` + 2-byte encoded moves (6 bits from + 6 bits to + 4 bits promotion). FEN snapshots stored separately during recording, merged on `finishGame()`.

@@ -200,10 +200,12 @@ class BoardDriver {
   void updateSensorPrev();
 
   // LED Control (use acquireLEDs/releaseLEDs for multi-call sequences)
-  void acquireLEDs(); // Block until LED strip available
-  void releaseLEDs(); // Release LED strip
+  void acquireLEDs();    // Block until LED strip available
+  bool tryAcquireLEDs(); // Non-blocking: false if an animation currently owns the strip
+  void releaseLEDs();    // Release LED strip
   void clearAllLEDs(bool show = true, bool acquireLedMutex = false);
   void setSquareLED(int row, int col, LedRGB color);
+  LedRGB getSquareLED(int row, int col) const { return currentColors[row][col]; } // Last colour set (before dimming)
   void showPromotionChoice(int choiceIndex, bool rotate, int kingRow, int kingCol, int promotionRow, int promotionCol);
   void showLEDs();
 

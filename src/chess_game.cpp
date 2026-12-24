@@ -228,7 +228,8 @@ bool ChessGame::tryPlayerMove(char playerColor, int& fromRow, int& fromCol, int&
       int moves[28][2];
       chessEngine->getPossibleMoves(board, row, col, moveCount, moves);
 
-      // Light up current square and possible move squares
+      // Light up current square and possible move squares (replacing any idle display such as the Lichess clock)
+      boardDriver->clearAllLEDs(false);
       boardDriver->setSquareLED(row, col, LedColors::Cyan);
 
       // Highlight possible move squares (different colors for empty vs capture)

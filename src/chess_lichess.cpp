@@ -93,6 +93,7 @@ void ChessLichess::waitForLichessGame() {
 
   if (gotFullState) {
     webLog.println("Got full game state from stream");
+    syncClockFromState(state);
   } else {
     // Fallback: Use data from the initial event
     webLog.println("Warning: Could not get full game state, using initial event data");
@@ -170,9 +171,13 @@ void ChessLichess::update() {
     boardDriver->updateSensorPrev();
   }
 
-  // Start thinking animation when it's remote player's turn and not already running
-  if (currentTurn != myColor && stopAnimation == nullptr && !gameOver)
+  // Start thinking animation when it's remote player's turn and not already running.
+  // With a clock available the opponent's ticking back rank is the indicator instead
+  // (the animation breathes on the corner squares, which the clock rows use).
+  if (currentTurn != myColor && stopAnimation == nullptr && !gameOver && !clockAvailable())
     stopAnimation = boardDriver->startThinkingAnimation();
+
+  updateClockDisplay();
 
   // Polling interval check
   if ((currentTurn == myColor) || millis() - lastPollTime < POLL_INTERVAL_MS) {
@@ -186,6 +191,7 @@ void ChessLichess::update() {
   state.myColor = myColor;
   state.gameId = currentGameId;
   if (LichessAPI::pollGameStream(currentGameId, state)) {
+    syncClockFromState(state);
     if (state.gameEnded) {
       webLog.println("Game ended! Status: " + state.status);
       if (state.winner.length() > 0)
@@ -241,6 +247,7 @@ void ChessLichess::sendMoveToLichess(int fromRow, int fromCol, int toRow, int to
   while (attempt < maxRetries && !sent) {
     if (LichessAPI::makeMove(currentGameId, uciMove)) {
       sent = true;
+      switchClockAfterOwnMove();
       break;
     } else {
       webLog.printf("ERROR: Failed to send move to Lichess! Attempt %d/%d\n", attempt + 1, maxRetries);
@@ -254,4 +261,93 @@ void ChessLichess::sendMoveToLichess(int fromRow, int fromCol, int toRow, int to
     boardDriver->flashBoardAnimation(LedColors::Red);
     lastSentMove = "";
   }
+}
+
+// ===== Remote clock display =====
+
+void ChessLichess::syncClockFromState(const LichessGameState& state) {
+  if (state.clockInitialMs > 0) remoteClock.initialMs = state.clockInitialMs;
+  if (state.whiteTimeMs < 0 || state.blackTimeMs < 0) return; // event carried no clock times
+  remoteClock.whiteMs = state.whiteTimeMs;
+  remoteClock.blackMs = state.blackTimeMs;
+  remoteClock.plyCount = state.plyCount;
+  // Lichess gives each side its first move for free, so nothing ticks before ply 3
+  bool ticking = state.plyCount >= 2 && !state.gameEnded;
+  remoteClock.running = ticking ? (state.isMyTurn ? myColor : opponentColor()) : ' ';
+  remoteClock.syncedAtMs = millis();
+}
+
+// Our move was accepted: freeze our clock where the extrapolation got to and start the
+// opponent's. The next poll replaces these estimates with Lichess's authoritative values.
+void ChessLichess::switchClockAfterOwnMove() {
+  if (!clockAvailable()) return;
+  long long mine = clockRemainingMs(myColor);
+  if (myColor == 'w')
+    remoteClock.whiteMs = mine;
+  else
+    remoteClock.blackMs = mine;
+  remoteClock.plyCount++;
+  remoteClock.running = remoteClock.plyCount >= 2 ? opponentColor() : ' ';
+  remoteClock.syncedAtMs = millis();
+}
+
+long long ChessLichess::clockRemainingMs(char color) const {
+  long long ms = (color == 'w') ? remoteClock.whiteMs : remoteClock.blackMs;
+  if (remoteClock.running == color) ms -= (long long)(millis() - remoteClock.syncedAtMs);
+  return ms < 0 ? 0 : ms;
+}
+
+int ChessLichess::clockSegments(char color) const {
+  long long perSegmentMs = remoteClock.initialMs / CLOCK_SEGMENTS;
+  long long remaining = clockRemainingMs(color);
+  if (perSegmentMs <= 0 || remaining <= 0) return 0;
+  long long segments = (remaining + perSegmentMs - 1) / perSegmentMs; // round up: any time left lights a square
+  return segments > CLOCK_SEGMENTS ? CLOCK_SEGMENTS : (int)segments;  // increments can push above the initial time
+}
+
+// Draw both clocks on the back ranks while the board is idle. A lifted or misplaced piece
+// hides them so move/setup lighting is never mixed with the clock, and animations keep
+// priority because the strip is only touched when it can be acquired without waiting.
+// Rendering is change-driven against the driver's tracked colours, so whatever else
+// clears the strip (animations, move prompts) is repaired on the next idle frame.
+void ChessLichess::updateClockDisplay() {
+  if (!clockAvailable() || gameOver) return;
+
+  if (stopAnimation) { // the clock replaces the corner "thinking" animation
+    stopAnimation->store(true);
+    stopAnimation = nullptr;
+  }
+
+  bool boardMatches = true;
+  for (int row = 0; row < 8 && boardMatches; row++)
+    for (int col = 0; col < 8; col++)
+      if ((board[row][col] != ' ') != boardDriver->getSensorState(row, col)) {
+        boardMatches = false;
+        break;
+      }
+
+  static const char COLORS[2] = {'w', 'b'};
+  LedRGB desired[2][CLOCK_SEGMENTS];
+  bool changed = false;
+  for (int side = 0; side < 2; side++) {
+    char color = COLORS[side];
+    int row = (color == 'w') ? 7 : 0; // row 0 = rank 8
+    int lit = boardMatches ? clockSegments(color) : 0;
+    for (int i = 0; i < CLOCK_SEGMENTS; i++) {
+      int col = (color == 'w') ? i : 7 - i; // fill from each player's left
+      desired[side][i] = (i < lit) ? LedColors::Yellow : LedColors::Off;
+      if (boardDriver->getSquareLED(row, col) != desired[side][i]) changed = true;
+    }
+  }
+  if (!changed) return;
+  if (!boardDriver->tryAcquireLEDs()) return; // an animation owns the strip; retry next frame
+
+  for (int side = 0; side < 2; side++) {
+    char color = COLORS[side];
+    int row = (color == 'w') ? 7 : 0;
+    for (int i = 0; i < CLOCK_SEGMENTS; i++)
+      boardDriver->setSquareLED(row, (color == 'w') ? i : 7 - i, desired[side][i]);
+  }
+  boardDriver->showLEDs();
+  boardDriver->releaseLEDs();
 }
