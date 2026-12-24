@@ -42,7 +42,7 @@ Highlights of this fork compared with the original Concept-Bytes project:
 - **WiFi**: Network scan, up to 3 saved networks, fast reconnect, captive portal, mDNS
 - **Web UI**: Configure the ESP32, view logs, choose game modes, view and edit current position, review games, etc...
 - **OTA updates**: Update firmware and web assets automatically from GitHub releases or manually from the Web UI.
-- **Release builds**: GitHub Actions builds firmware, LittleFS images, and web assets for the [Web Flasher](https://joojoooo.github.io/OpenChess/flash.html) and OTA updates
+- **Release builds**: GitHub Actions builds firmware, LittleFS images, and web assets for the [Web Flasher](https://joojoooo.github.io/OpenChess/flash.html) and OTA updates. Pushing a `v*` tag on a fork publishes a release there too (without the closed-source Bluetooth emulation), and firmware built from it checks that fork for OTA updates.
 
 ## 🤝 Contributing
 Contributions are welcome! If you have any new ideas to add or feedback to share, I'd love to hear it!

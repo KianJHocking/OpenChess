@@ -11,6 +11,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Only the upstream repo has this secret. Forks build without the closed-source
+      # ChessConnect sources (scripts/chessconnect.py excludes them when still encrypted).
+      GIT_CRYPT_KEY: ${{ secrets.GIT_CRYPT_KEY }}
 
     steps:
       - name: Checkout repository
@@ -33,22 +37,29 @@ jobs:
         run: pip install platformio
 
       - name: Install git-crypt
+        if: env.GIT_CRYPT_KEY != ''
         run: sudo apt-get update && sudo apt-get install -y git-crypt
 
       - name: Unlock encrypted sources
+        if: env.GIT_CRYPT_KEY != ''
         run: |
-          printf '%s' "${{ secrets.GIT_CRYPT_KEY }}" | base64 -d > /tmp/git-crypt-key
+          printf '%s' "$GIT_CRYPT_KEY" | base64 -d > /tmp/git-crypt-key
           git-crypt unlock /tmp/git-crypt-key
           rm /tmp/git-crypt-key
+
+      - name: Warn about missing git-crypt key
+        if: env.GIT_CRYPT_KEY == ''
+        run: echo "::warning::GIT_CRYPT_KEY secret not set - building without ChessConnect (Bluetooth emulation)"
 
       - name: Extract version from tag
         id: version
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Inject version into firmware
+      - name: Inject version and OTA repository into firmware
         run: |
           sed -i 's/#define FIRMWARE_VERSION "dev"/#define FIRMWARE_VERSION "${{ steps.version.outputs.version }}"/' src/version.h
           sed -i '/#define DEV_BUILD/d' src/version.h
+          sed -i 's|^#define OTA_GITHUB_REPO ".*"|#define OTA_GITHUB_REPO "${{ github.repository }}"|' src/version.h
           echo "Firmware version set to: ${{ steps.version.outputs.version }}"
           cat src/version.h
 
@@ -110,7 +121,7 @@ jobs:
             ## OpenChess ${{ github.ref_name }}
 
             ### Flash via Browser (ESP Web Tools)
-            Use the [OpenChess Web Installer](https://joojoooo.github.io/OpenChess/flash.html) to flash your ESP32 directly from the browser.
+            Use the [OpenChess Web Installer](https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/flash.html) to flash your ESP32 directly from the browser.
 
             ### Release Files
             | File | Description |
