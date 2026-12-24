@@ -52,9 +52,6 @@ class LichessAPI {
   // Returns true if a new game event was found
   static bool pollForGameEvent(LichessEvent& event);
 
-  // Get current game state
-  static bool getGameState(const String& gameId, LichessGameState& state);
-
   // Stream game state (for ongoing game updates)
   // Returns true if there's new state data
   static bool pollGameStream(const String& gameId, LichessGameState& state);
@@ -68,7 +65,10 @@ class LichessAPI {
 
  private:
   static String apiToken;
-  static String makeHttpRequest(const String& method, const String& path, const String& body = "");
+  // Perform a single HTTPS request against the Lichess REST API (not for streaming endpoints).
+  // Returns the HTTP status code, or a negative HTTPClient error code on transport failure.
+  // responseBody receives the decoded body (chunked / Content-Length handled by HTTPClient).
+  static int makeHttpRequest(const String& method, const String& path, String& responseBody, const String& requestBody = "");
   static bool parseGameFullEvent(const String& json, LichessGameState& state);
   static bool parseGameStateEvent(const String& json, LichessGameState& state);
 };

@@ -1,8 +1,11 @@
 #include "lichess_api.h"
 #include "web_logger.h"
 #include <ArduinoJson.h>
+#include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+
+static const uint16_t LICHESS_HTTP_TIMEOUT_MS = 10000;
 
 // Static member initialization
 String LichessAPI::apiToken = "";
@@ -19,136 +22,86 @@ bool LichessAPI::hasToken() {
   return apiToken.length() > 0;
 }
 
-String LichessAPI::makeHttpRequest(const String& method, const String& path, const String& body) {
+// Uses the Arduino-ESP32 HTTPClient (same approach as ota_updater.cpp) because Lichess
+// answers HTTP/1.1 requests with "Transfer-Encoding: chunked" bodies. The previous
+// hand-rolled reader glued the hex chunk-size lines into the body and also stopped
+// reading as soon as available() momentarily hit 0, producing unparseable JSON.
+int LichessAPI::makeHttpRequest(const String& method, const String& path, String& responseBody, const String& requestBody) {
+  responseBody = "";
+
   WiFiClientSecure client;
   client.setInsecure(); // For simplicity; in production, use proper cert validation
 
-  if (!client.connect(LICHESS_API_HOST, LICHESS_API_PORT)) {
-    webLog.println("Lichess API: Connection failed");
-    return "";
+  HTTPClient http;
+  http.setTimeout(LICHESS_HTTP_TIMEOUT_MS);
+  http.setReuse(false);
+  if (!http.begin(client, LICHESS_API_HOST, LICHESS_API_PORT, path, true)) {
+    webLog.println("Lichess API: Failed to start request " + path);
+    return HTTPC_ERROR_CONNECTION_REFUSED;
   }
 
-  // Build HTTP request
-  String request = method + " " + path + " HTTP/1.1\r\n";
-  request += "Host: " LICHESS_API_HOST "\r\n";
-  request += "Authorization: Bearer " + apiToken + "\r\n";
-  request += "Accept: application/json\r\n";
+  http.addHeader("Authorization", "Bearer " + apiToken);
+  http.addHeader("Accept", "application/json");
 
-  if (body.length() > 0) {
-    request += "Content-Type: application/x-www-form-urlencoded\r\n";
-    request += "Content-Length: " + String(body.length()) + "\r\n";
+  int status;
+  if (method == "POST") {
+    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+    // HTTPClient only emits Content-Length for non-empty payloads; RFC 9110 wants it on every POST
+    if (requestBody.length() == 0) http.addHeader("Content-Length", "0");
+    status = http.POST(requestBody);
+  } else {
+    status = http.GET();
   }
 
-  request += "Connection: close\r\n\r\n";
-
-  if (body.length() > 0) {
-    request += body;
+  if (status > 0) {
+    responseBody = http.getString();
+  } else {
+    webLog.printf("Lichess API: %s %s failed: %s\n", method.c_str(), path.c_str(), HTTPClient::errorToString(status).c_str());
   }
 
-  client.print(request);
-
-  // Wait for response
-  unsigned long timeout = millis() + 10000;
-  while (client.connected() && !client.available()) {
-    if (millis() > timeout) {
-      webLog.println("Lichess API: Request timeout");
-      client.stop();
-      return "";
-    }
-    delay(10);
-  }
-
-  // Read response
-  String response = "";
-  bool headersDone = false;
-
-  while (client.available()) {
-    String line = client.readStringUntil('\n');
-    if (!headersDone) {
-      if (line == "\r" || line.length() == 0) {
-        headersDone = true;
-      }
-    } else {
-      response += line + "\n";
-    }
-  }
-
-  client.stop();
-  return response;
+  http.end();
+  return status;
 }
 
 bool LichessAPI::verifyToken(String& username) {
-  String response = makeHttpRequest("GET", "/api/account");
-  if (response.length() == 0) {
+  String response;
+  int status = makeHttpRequest("GET", "/api/account", response);
+  if (status != HTTP_CODE_OK) {
+    // Lichess returns a short JSON body such as {"error":"No such token"} on 401
+    if (status > 0) webLog.printf("Lichess API: /api/account returned HTTP %d: %s\n", status, response.c_str());
     return false;
   }
 
   JsonDocument doc;
   DeserializationError error = deserializeJson(doc, response);
   if (error) {
-    webLog.println("Lichess API: JSON parse error in verifyToken");
+    webLog.printf("Lichess API: JSON parse error in verifyToken: %s\n", error.c_str());
     return false;
   }
 
-  if (doc.containsKey("username")) {
-    username = doc["username"].as<String>();
-    webLog.println("Lichess API: Verified token for user: " + username);
-    return true;
+  if (!doc.containsKey("username")) {
+    webLog.println("Lichess API: /api/account response has no username field");
+    return false;
   }
 
-  return false;
+  username = doc["username"].as<String>();
+  webLog.println("Lichess API: Verified token for user: " + username);
+  return true;
 }
 
 bool LichessAPI::pollForGameEvent(LichessEvent& event) {
-  // Check for currently playing games first
-  WiFiClientSecure client;
-  client.setInsecure();
-
-  if (!client.connect(LICHESS_API_HOST, LICHESS_API_PORT)) {
-    return false;
-  }
-
   // Use the /api/account/playing endpoint to get current games
-  String request = "GET /api/account/playing HTTP/1.1\r\n";
-  request += "Host: " LICHESS_API_HOST "\r\n";
-  request += "Authorization: Bearer " + apiToken + "\r\n";
-  request += "Accept: application/json\r\n";
-  request += "Connection: close\r\n\r\n";
-
-  client.print(request);
-
-  unsigned long timeout = millis() + 10000;
-  while (client.connected() && !client.available()) {
-    if (millis() > timeout) {
-      client.stop();
-      return false;
-    }
-    delay(10);
-  }
-
-  String response = "";
-  bool headersDone = false;
-
-  while (client.available()) {
-    String line = client.readStringUntil('\n');
-    if (!headersDone) {
-      if (line == "\r" || line.length() == 0) {
-        headersDone = true;
-      }
-    } else {
-      response += line;
-    }
-  }
-
-  client.stop();
-
-  if (response.length() == 0) {
+  String response;
+  int status = makeHttpRequest("GET", "/api/account/playing", response);
+  if (status != HTTP_CODE_OK) {
+    if (status > 0) webLog.printf("Lichess API: /api/account/playing returned HTTP %d: %s\n", status, response.c_str());
     return false;
   }
 
   JsonDocument doc;
   DeserializationError error = deserializeJson(doc, response);
   if (error) {
+    webLog.printf("Lichess API: JSON parse error in pollForGameEvent: %s\n", error.c_str());
     return false;
   }
 
@@ -168,19 +121,6 @@ bool LichessAPI::pollForGameEvent(LichessEvent& event) {
   }
 
   return false;
-}
-
-bool LichessAPI::getGameState(const String& gameId, LichessGameState& state) {
-  String response = makeHttpRequest("GET", "/api/board/game/stream/" + gameId);
-  if (response.length() == 0) {
-    return false;
-  }
-
-  // The stream returns multiple JSON objects, we need the first "gameFull" event
-  int newlinePos = response.indexOf('\n');
-  String firstLine = (newlinePos > 0) ? response.substring(0, newlinePos) : response;
-
-  return parseGameFullEvent(firstLine, state);
 }
 
 bool LichessAPI::pollGameStream(const String& gameId, LichessGameState& state) {
@@ -397,27 +337,23 @@ bool LichessAPI::parseGameStateEvent(const String& json, LichessGameState& state
 
 bool LichessAPI::makeMove(const String& gameId, const String& move) {
   String path = "/api/board/game/" + gameId + "/move/" + move;
-  String response = makeHttpRequest("POST", path);
+  String response;
+  int status = makeHttpRequest("POST", path, response);
 
-  // Check for success
-  JsonDocument doc;
-  DeserializationError error = deserializeJson(doc, response);
-  if (error) {
-    // Sometimes the response is just "ok" or empty on success
-    return response.indexOf("ok") >= 0 || response.indexOf("true") >= 0;
-  }
-
-  if (doc.containsKey("ok") && doc["ok"].as<bool>()) {
+  // Lichess answers 200 {"ok":true} on success, 400 {"error":"..."} otherwise
+  if (status == HTTP_CODE_OK) {
     webLog.println("Lichess: Move sent successfully: " + move);
     return true;
   }
 
-  webLog.println("Lichess: Move failed: " + response);
+  webLog.printf("Lichess: Move %s failed (HTTP %d): %s\n", move.c_str(), status, response.c_str());
   return false;
 }
 
 bool LichessAPI::resignGame(const String& gameId) {
   String path = "/api/board/game/" + gameId + "/resign";
-  String response = makeHttpRequest("POST", path);
-  return response.indexOf("ok") >= 0 || response.indexOf("true") >= 0;
+  String response;
+  int status = makeHttpRequest("POST", path, response);
+  if (status != HTTP_CODE_OK) webLog.printf("Lichess: Resign failed (HTTP %d): %s\n", status, response.c_str());
+  return status == HTTP_CODE_OK;
 }
