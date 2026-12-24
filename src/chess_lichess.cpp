@@ -297,12 +297,30 @@ long long ChessLichess::clockRemainingMs(char color) const {
   return ms < 0 ? 0 : ms;
 }
 
-int ChessLichess::clockSegments(char color) const {
+// Number of lit squares for a colour, plus how much of the last (partially used) eighth is
+// still left, in (0, 1]. Rounds up so any time left lights a square; increments can push the
+// total above the initial time, which simply shows a full rank.
+int ChessLichess::clockSegments(char color, float& lastSegmentFraction) const {
+  lastSegmentFraction = 0.0f;
   long long perSegmentMs = remoteClock.initialMs / CLOCK_SEGMENTS;
   long long remaining = clockRemainingMs(color);
   if (perSegmentMs <= 0 || remaining <= 0) return 0;
-  long long segments = (remaining + perSegmentMs - 1) / perSegmentMs; // round up: any time left lights a square
-  return segments > CLOCK_SEGMENTS ? CLOCK_SEGMENTS : (int)segments;  // increments can push above the initial time
+  long long segments = (remaining + perSegmentMs - 1) / perSegmentMs;
+  if (segments > CLOCK_SEGMENTS) {
+    lastSegmentFraction = 1.0f;
+    return CLOCK_SEGMENTS;
+  }
+  lastSegmentFraction = (float)(remaining - (segments - 1) * perSegmentMs) / (float)perSegmentMs;
+  return (int)segments;
+}
+
+// Colour of the last lit square: fades with the share of its eighth that is still left.
+// Squared so the visible fade roughly tracks the eye's logarithmic response to LED output
+// (gamma ~2); the floor keeps the square clearly lit until its time is really gone.
+static LedRGB clockSegmentColor(float remainingFraction) {
+  static const float MIN_SCALE = 0.08f;
+  float scale = MIN_SCALE + (1.0f - MIN_SCALE) * remainingFraction * remainingFraction;
+  return LedRGB{(uint8_t)(LedColors::Yellow.r * scale + 0.5f), (uint8_t)(LedColors::Yellow.g * scale + 0.5f), (uint8_t)(LedColors::Yellow.b * scale + 0.5f)};
 }
 
 // Draw both clocks on the back ranks while the board is idle. A lifted or misplaced piece
@@ -332,10 +350,16 @@ void ChessLichess::updateClockDisplay() {
   for (int side = 0; side < 2; side++) {
     char color = COLORS[side];
     int row = (color == 'w') ? 7 : 0; // row 0 = rank 8
-    int lit = boardMatches ? clockSegments(color) : 0;
+    float lastFraction = 0.0f;
+    int lit = boardMatches ? clockSegments(color, lastFraction) : 0;
     for (int i = 0; i < CLOCK_SEGMENTS; i++) {
       int col = (color == 'w') ? i : 7 - i; // fill from each player's left
-      desired[side][i] = (i < lit) ? LedColors::Yellow : LedColors::Off;
+      if (i < lit - 1)
+        desired[side][i] = LedColors::Yellow;
+      else if (i == lit - 1)
+        desired[side][i] = clockSegmentColor(lastFraction);
+      else
+        desired[side][i] = LedColors::Off;
       if (boardDriver->getSquareLED(row, col) != desired[side][i]) changed = true;
     }
   }

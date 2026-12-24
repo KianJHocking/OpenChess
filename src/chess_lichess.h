@@ -42,7 +42,7 @@ class ChessLichess : public ChessBot {
   void syncClockFromState(const LichessGameState& state);
   void switchClockAfterOwnMove();
   long long clockRemainingMs(char color) const;
-  int clockSegments(char color) const;
+  int clockSegments(char color, float& lastSegmentFraction) const;
   void updateClockDisplay();
 
   // Game flow
